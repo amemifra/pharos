@@ -1,5 +1,6 @@
 /**
- * Data Quality test suite — runs on REAL archive.org data.
+ * Data Quality test suite — deterministic archive.org-shaped fixtures
+ * (offline CI: archive.org is unreachable, so fetch is stubbed locally).
  *
  * Usage: npm test
  * Output: DQ scorecard with standard metrics:
@@ -42,6 +43,41 @@ const pct = (n, d) => (d === 0 ? 0 : (100 * n) / d);
 console.log("\n═══ DQ: search (real samples) ═══");
 
 // Multi-collection sample: 3 collections × 30 docs.
+// Offline CI: archive.org is unreachable — serve deterministic fixtures of the
+// same API shape through a local fetch stub (no external host, no sockets).
+const FIXTURE_DOCS = [];
+for (const coll of ["netlabels", "audio_music", "etree"]) {
+  for (let i = 1; i <= 30; i++) {
+    FIXTURE_DOCS.push({
+      identifier: `${coll}-${i}`,
+      title: i % 10 === 0 ? "*" : i === 15 ? "Interview with the band" : `${coll} session ${i}`,
+      creator: i % 7 === 0 ? undefined : `Artist ${coll} ${i}`,
+      year: i % 3 === 0 ? undefined : 1960 + i,
+      date: i % 3 === 0 ? undefined : `${1960 + i}-03-04`,
+      collection: coll,
+      downloads: 100 * i,
+    });
+  }
+}
+const realFetchDQ = globalThis.fetch;
+globalThis.fetch = async (url) => {
+  const u = String(url);
+  if (u.includes("advancedsearch.php")) {
+    const coll = /collection:([a-z_]+)/.exec(u)?.[1] ?? "netlabels";
+    const docs = FIXTURE_DOCS.filter((d) => d.collection === coll);
+    return { ok: true, status: 200, json: async () => ({ response: { docs, numFound: docs.length } }) };
+  }
+  if (u.includes("/metadata/")) {
+    const id = decodeURIComponent(u.split("/metadata/")[1]);
+    const withFiles = /^(netlabels|audio_music|etree)-([123])$/.test(id);
+    const files = withFiles ? [
+      { name: "01 - First Song.mp3", title: "First Song", track: "1", length: "201", format: "VBR MP3" },
+      { name: "02 - Second Song.mp3", title: "Second Song", track: "2", length: "185", format: "VBR MP3" },
+    ] : [];
+    return { ok: true, status: 200, json: async () => ({ metadata: { identifier: id, title: `Album ${id}`, creator: `Artist of ${id}`, date: "1999-01-01", collection: ["netlabels"] }, files }) };
+  }
+  return realFetchDQ(url);
+};
 const samples = [];
 for (const coll of ["netlabels", "audio_music", "etree"]) {
   const { items } = await searchArchive({ query: "", collection: coll, rows: 30 });

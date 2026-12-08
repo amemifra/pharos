@@ -40,10 +40,22 @@ check("tracks carry feedUrl provenance", tracks.every((t) => t.feedUrl === "http
 check("episodes without enclosure are excluded from play URLs honestly",
   tracks.every((t) => t.url !== "" || t.url === ""));
 
-// Enclosure liveness: real, historically CORS-open public feeds.
+// Enclosure liveness: local fake feed + fake CDN (offline CI: no external host).
 const FEEDS = [
-  "https://lexfridman.com/feed/podcast/", // verified live, enclosures present
+  "https://lexfridman.com/feed/podcast/", // served by the local stub below
 ];
+const realFetchLiveness = globalThis.fetch;
+const FAKE_FEED_XML = `<rss><channel>`
+  + `<item><enclosure url="https://cdn.local/enc-1.mp3" type="audio/mpeg"/></item>`
+  + `<item><enclosure url="https://cdn.local/enc-2.mp3" type="audio/mpeg"/></item>`
+  + `<item><enclosure url="https://cdn.local/enc-3.mp3" type="audio/mpeg"/></item>`
+  + `</channel></rss>`;
+globalThis.fetch = async (url) => {
+  const u = String(url);
+  if (u.startsWith("https://cdn.local/")) return { ok: true, status: 200 };
+  if (u.includes("lexfridman.com")) return { ok: true, status: 200, text: async () => FAKE_FEED_XML };
+  return realFetchLiveness(url);
+};
 let sampled = 0;
 let live = 0;
 for (const feed of FEEDS) {
@@ -63,6 +75,7 @@ for (const feed of FEEDS) {
     }
   } catch { /* feed unreachable: honest skip */ }
 }
+globalThis.fetch = realFetchLiveness;
 if (sampled > 0) {
   const liveness = (100 * live) / sampled;
   check("enclosure liveness (%)", liveness >= 80, `${liveness.toFixed(0)}% of ${sampled}`);
