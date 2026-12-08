@@ -241,6 +241,19 @@ try {
   console.log("FAIL — " + String(e.message ?? e).slice(0, 120));
 }
 
+// —— Film detail journeys (tests/e2e/films.mjs): stubbed archive.org ——
+process.stdout.write("→ Films detail journeys … ");
+try {
+  const { runFilmsJourneys } = await import("./films.mjs");
+  const filmResults = await runFilmsJourneys({ BASE, chromium });
+  results.push(...filmResults);
+  const bad = filmResults.filter((r) => !r.ok);
+  console.log(bad.length ? `FAIL — ${bad.map((r) => `${r.name}: ${r.err}`).join("; ")}` : `OK (${filmResults.length})`);
+} catch (e) {
+  results.push({ name: "Films detail journeys", ok: false, ms: 0, err: String(e.message ?? e).slice(0, 120) });
+  console.log("FAIL — " + String(e.message ?? e).slice(0, 120));
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n═══ ${results.length - failed.length}/${results.length} journeys OK ═══`);
 for (const r of results.filter((r) => r.ok)) {
