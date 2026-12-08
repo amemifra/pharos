@@ -15,6 +15,7 @@ export default function Icon({ name, className = "h-5 w-5" }) {
     close: <><path d="m5 5 14 14" /><path d="m19 5-14 14" /></>,
     book: <><path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H20v16H5.5A1.5 1.5 0 0 0 4 20.5z" /><path d="M4 20.5A1.5 1.5 0 0 0 5.5 22H20" /></>,
     podcast: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v3" /></>,
+    film: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 4v16M17 4v16" /><path d="M3 9h4M3 15h4M17 9h4M17 15h4" /></>,
   };
   return (
     <svg
