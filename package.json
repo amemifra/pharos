@@ -12,7 +12,7 @@
     "e2e:fill": "node tests/e2e/fill.mjs"
   },
   "dependencies": {
-    "@libp2p/gossipsub": "^16.1.1",
+    "@libp2p/gossipsub": "17.2.9",
     "@orbitdb/core": "^4.0.0",
     "helia": "^7.1.10",
     "image-size": "^2.0.4",
