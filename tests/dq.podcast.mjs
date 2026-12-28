@@ -188,5 +188,94 @@ if (sampled > 0) {
   }
 }
 
+// Listen later: durable local episode saves, keyed by feedUrl + guid.
+{
+  const realFetch = globalThis.fetch;
+  const realStorage = globalThis.localStorage;
+  const realNow = Date.now;
+  const store = new Map();
+  let clock = 1_000;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+  Date.now = () => ++clock;
+  try {
+    const { saveEpisode, listSavedEpisodes, isEpisodeSaved } = await import("../lib/subscribe.js");
+    const first = {
+      guid: "shared-guid",
+      feedUrl: "https://f.example/one.xml",
+      title: "First episode",
+      url: "https://cdn.example/first.mp3",
+      durationMs: 1_200_000,
+      chaptersUrl: "https://cdn.example/first-chapters.json",
+    };
+    check("Listen later: missing storage reads empty", listSavedEpisodes().length === 0);
+    saveEpisode(first, "Show One", "https://img.example/one.jpg");
+    const firstSaved = listSavedEpisodes()[0];
+    check("Listen later: first save retains playback and show metadata",
+      firstSaved.title === first.title && firstSaved.url === first.url &&
+      firstSaved.durationMs === first.durationMs && firstSaved.chaptersUrl === first.chaptersUrl &&
+      firstSaved.showTitle === "Show One" && firstSaved.showImage === "https://img.example/one.jpg" &&
+      Number.isFinite(firstSaved.savedAt));
+    check("Listen later: saved-state lookup uses the saved pair",
+      isEpisodeSaved(first.feedUrl, first.guid) === true);
+
+    const previousSavedAt = firstSaved.savedAt;
+    saveEpisode({ ...first, title: "Replacement metadata" }, "Show One Updated", "https://img.example/updated.jpg");
+    const afterDuplicate = listSavedEpisodes();
+    check("Listen later: duplicate save replaces and moves to front without duplicating",
+      afterDuplicate.length === 1 && afterDuplicate[0].title === "Replacement metadata" &&
+      afterDuplicate[0].showTitle === "Show One Updated" &&
+      afterDuplicate[0].showImage === "https://img.example/updated.jpg" &&
+      afterDuplicate[0].savedAt > previousSavedAt);
+
+    const otherFeed = { ...first, feedUrl: "https://f.example/two.xml", title: "Same GUID, other show" };
+    check("Listen later: equal GUID on another feed is initially unsaved",
+      isEpisodeSaved(otherFeed.feedUrl, otherFeed.guid) === false);
+    saveEpisode(otherFeed, "Show Two", "https://img.example/two.jpg");
+    check("Listen later: feedUrl + guid keeps cross-feed episodes distinct",
+      listSavedEpisodes().length === 2 && isEpisodeSaved(first.feedUrl, first.guid) &&
+      isEpisodeSaved(otherFeed.feedUrl, otherFeed.guid));
+    check("Listen later: newest save is returned first",
+      listSavedEpisodes()[0].feedUrl === otherFeed.feedUrl);
+
+    store.set("pf.listenLater", "{not valid JSON");
+    check("Listen later: malformed JSON reads empty without throwing", listSavedEpisodes().length === 0);
+    store.set("pf.listenLater", JSON.stringify({ episodes: [] }));
+    check("Listen later: malformed storage shape reads empty", listSavedEpisodes().length === 0);
+    globalThis.localStorage = {
+      getItem: () => { throw new Error("storage unavailable"); },
+      setItem: () => { throw new Error("storage unavailable"); },
+    };
+    let unavailableDidNotThrow = true;
+    try {
+      saveEpisode(first, "Show One", null);
+    } catch {
+      unavailableDidNotThrow = false;
+    }
+    check("Listen later: unavailable storage reads empty and saves without throwing",
+      unavailableDidNotThrow && listSavedEpisodes().length === 0 &&
+      isEpisodeSaved(first.feedUrl, first.guid) === false);
+
+    globalThis.localStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+    };
+    store.clear();
+    for (let i = 0; i < 201; i++) {
+      saveEpisode({ guid: `episode-${i}`, feedUrl: "https://f.example/cap.xml", title: `Episode ${i}` }, "Cap Show", null);
+    }
+    const capped = listSavedEpisodes();
+    check("Listen later: list is capped at 200 newest-first entries",
+      capped.length === 200 && capped[0].guid === "episode-200" &&
+      capped[199].guid === "episode-1" && !capped.some((episode) => episode.guid === "episode-0"));
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.localStorage = realStorage;
+    Date.now = realNow;
+  }
+}
+
 console.log(`\n═══ RESULT: ${passed} pass, ${failed} fail ═══`);
 if (failed > 0) process.exit(1);

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { usePlayer } from "@/components/PlayerProvider";
 import { thumbUrl } from "@/lib/archive";
 import { detectCulture, setCulture, applyCulturalCanon, CULTURAL_CANON } from "@/lib/culture";
+import { bigArt, isPlayable } from "@/lib/podcast";
+import { episodesToTracks, listSavedEpisodes, markPlayed, playedInfo, resumeSeconds } from "@/lib/subscribe";
 import AlbumCard from "@/components/AlbumCard";
 import SurfaceState from "@/components/SurfaceState";
 import Icon from "@/components/Icon";
@@ -13,6 +15,18 @@ const RECENT_KEY = "pf.recent";
 
 const readRecent = () => {
   try { return JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]"); } catch { return []; }
+};
+
+const savedDate = (ms) => {
+  if (!(Number(ms) > 0)) return "";
+  const date = new Date(Number(ms));
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+};
+
+const episodeDuration = (ms) => {
+  if (!(Number(ms) > 0)) return "";
+  const seconds = Math.round(Number(ms) / 1000);
+  return seconds < 60 ? `${seconds} sec` : `${Math.round(seconds / 60)} min`;
 };
 
 /**
@@ -25,15 +39,120 @@ const readRecent = () => {
 export default function LibraryPage() {
   const { queue, index, current, playing, toggle, playQueue } = usePlayer();
   const [recent, setRecent] = useState([]);
+  const [savedEpisodes, setSavedEpisodes] = useState([]);
+  const [checking, setChecking] = useState(null);
+  const [unavailable, setUnavailable] = useState({});
 
   useEffect(() => { setRecent(readRecent()); }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const refresh = () => setSavedEpisodes(listSavedEpisodes());
+    refresh();
+    const onStorage = (event) => {
+      if (event.key === "pf.listenLater" || event.key === null) refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pf:listen-later-changed", refresh);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pf:listen-later-changed", refresh);
+    };
+  }, []);
 
   /** Jump to a queue position (island re-load + play). */
   const jumpTo = (i) => playQueue(queue, i);
 
+  /** Play the retained episode, not a freshly fetched feed entry. */
+  const playSaved = async (episode) => {
+    const key = `${episode.feedUrl}:${episode.guid}`;
+    if (checking) return;
+    setChecking(key);
+    setUnavailable((map) => ({ ...map, [key]: false }));
+    try {
+      if (!(await isPlayable(episode))) {
+        setUnavailable((map) => ({ ...map, [key]: true }));
+        return;
+      }
+      const resumeAt = resumeSeconds(playedInfo(episode.guid), episode.durationMs);
+      markPlayed(episode.guid, resumeAt);
+      playQueue(episodesToTracks([episode], episode.showImage ?? null), 0, { position: resumeAt });
+    } finally {
+      setChecking(null);
+    }
+  };
+
   return (
     <main className="mx-auto max-w-6xl px-4 md:px-8 pt-6 md:pt-10">
       <h1 className="mb-8 text-2xl font-bold tracking-tight md:text-3xl">Library</h1>
+
+      {/* —— Listen later: retained pf.listenLater episodes, newest first —— */}
+      <section className="mb-12" aria-label="Listen later">
+        <h2 className="mb-3 text-xs font-semibold uppercase tracking-widest text-zinc-600">Listen later</h2>
+        {savedEpisodes.length === 0 ? (
+          <SurfaceState
+            state="empty"
+            title="No saved episodes yet."
+            hint="Choose Save for later on a podcast episode and it will appear here."
+            emptyAction={{ label: "Podcast", href: "/podcast" }}
+          />
+        ) : (
+          <ol aria-label="Saved episodes" className="divide-y divide-zinc-800/60 rounded-xl bg-zinc-900/50">
+            {savedEpisodes.map((episode) => {
+              const key = `${episode.feedUrl}:${episode.guid}`;
+              const showTitle = episode.showTitle || "Podcast show";
+              const duration = episodeDuration(episode.durationMs);
+              const date = savedDate(episode.savedAt);
+              return (
+                <li key={key} className="flex items-center gap-3 px-3 py-3">
+                  <Link
+                    href={`/podcast?url=${encodeURIComponent(episode.feedUrl)}`}
+                    aria-label={`Open show: ${showTitle}`}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-lg hover:bg-zinc-800/60"
+                  >
+                    <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800">
+                      {episode.showImage ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={bigArt(episode.showImage) ?? episode.showImage}
+                          alt={`${showTitle} artwork`}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Icon name="podcast" className="h-7 w-7 text-zinc-600" />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{episode.title}</span>
+                      <span className="block truncate text-xs text-zinc-500">{showTitle}</span>
+                      <span className="mt-0.5 block text-xs text-zinc-600">
+                        {date ? `Saved ${date}` : "Saved"}{duration ? ` · ${duration}` : ""}
+                      </span>
+                    </span>
+                  </Link>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => playSaved(episode)}
+                      disabled={checking !== null}
+                      aria-label={`Play saved episode: ${episode.title}`}
+                      className="inline-flex items-center gap-2 rounded-full border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-emerald-500 hover:text-emerald-400 disabled:opacity-50"
+                    >
+                      <Icon name="play" className="h-3.5 w-3.5" />
+                      {checking === key ? "Checking…" : "Play"}
+                    </button>
+                    {unavailable[key] && (
+                      <span role="status" className="max-w-56 text-right text-[11px] text-amber-400">
+                        Unavailable — restricted or could not be reached; nothing was queued.
+                      </span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
 
       {/* —— Play queue —— */}
       <section className="mb-12">
