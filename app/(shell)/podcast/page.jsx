@@ -9,6 +9,7 @@ import { listSubs, subscribe, unsubscribe, isSubscribed, playedInfo, episodesToT
 import{usePlayer}from"@/components/PlayerProvider";
 import{enabled as pixEnabled,trendingShows,searchShows}from"@/lib/podcastindex";
 import Icon from"@/components/Icon";
+import ListenLaterButton from "@/components/ListenLaterButton";
 
 const fmtMin = (s) => {
   const m = Math.floor((Number(s) || 0) / 60);
@@ -230,7 +231,7 @@ function PodcastPageInner() {
             const dotState = isPlayed ? "played" : partial ? "partial" : "unplayed";
             const dead = unplayable[ep.guid];
             return (
-              <li key={ep.guid}>
+              <li key={ep.guid} className="flex items-start">
                 <button
                   onClick={async () => {
                     if (dead || checking === ep.guid) return;
@@ -250,7 +251,7 @@ function PodcastPageInner() {
                       setChecking(null);
                     }
                   }}
-                  className={`flex w-full items-start gap-3 px-4 py-3 text-left ${dead ? "opacity-50" : "hover:bg-zinc-800/60"}`}
+                  className={`flex min-w-0 flex-1 items-start gap-3 px-4 py-3 text-left ${dead ? "opacity-50" : "hover:bg-zinc-800/60"}`}
                 >
                   <span
                     className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${
@@ -277,6 +278,12 @@ function PodcastPageInner() {
                   </span>
                   <Icon name={dead ? "close" : "play"} className="mt-1 h-4 w-4 text-zinc-500" />
                 </button>
+                <ListenLaterButton
+                  episode={ep}
+                  showTitle={data.show?.title}
+                  showImage={data.show?.image ?? null}
+                  className="px-3 py-3"
+                />
               </li>
             );
           })}
@@ -387,6 +394,11 @@ function NewEpisodesSection({ subs, onOpen }) {
                   {item.show?.title ?? item.feedUrl} · {relativeDate(item.ep.pubDateMs)}
                 </button>
               </span>
+              <ListenLaterButton
+                episode={item.ep}
+                showTitle={item.show?.title ?? item.feedUrl}
+                showImage={item.show?.image ?? null}
+              />
               {restricted[item.ep.guid] ? (
                 <span className="shrink-0 text-[11px] text-amber-400" role="status">🔒 restricted</span>
               ) : (
@@ -501,6 +513,12 @@ function LatestReleasesSection({ subs, onOpen }) {
               <p className="mt-2 truncate text-xs font-medium text-zinc-300">{item.show?.title}</p>
               <p className="truncate text-[11px] text-zinc-500" title={item.ep.title}>{item.ep.title}</p>
               <p className="text-[11px] text-zinc-600">{relativeDate(item.ep.pubDateMs)}</p>
+              <ListenLaterButton
+                episode={item.ep}
+                showTitle={item.show?.title ?? item.feedUrl}
+                showImage={item.show?.image ?? null}
+                className="mt-2"
+              />
             </div>
           ))}
         </div>
