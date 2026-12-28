@@ -36,6 +36,10 @@ const server = createServer((req, res) => {
 <description>Episode description retained by saving</description>
 <pubDate>Mon, 01 Sep 2025 10:00:00 GMT</pubDate><duration>5</duration>
 <enclosure url="${origin}/episode.wav" type="audio/wav" length="${wav.length}"/>
+</item><item><guid>newest-listen-later-guid</guid><title>Newest Listen Later Episode</title>
+<description>Second real save used to prove newest-first ordering</description>
+<pubDate>Sun, 31 Aug 2025 10:00:00 GMT</pubDate><duration>5</duration>
+<enclosure url="${origin}/restricted.wav" type="audio/wav" length="${wav.length}"/>
 </item></channel></rss>`;
     res.writeHead(200, { "content-type": "application/rss+xml" }); res.end(rss); return;
   }
@@ -43,6 +47,9 @@ const server = createServer((req, res) => {
     res.writeHead(200, { "content-type": "audio/wav", "content-length": wav.length,
       "accept-ranges": "bytes" });
     res.end(req.method === "HEAD" ? undefined : wav); return;
+  }
+  if (url.pathname === "/restricted.wav") {
+    res.writeHead(403, { "content-type": "text/plain" }); res.end("restricted"); return;
   }
   if (url.pathname === "/art.svg") {
     res.writeHead(200, { "content-type": "image/svg+xml" });
@@ -66,6 +73,7 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 const feedUrl = `${base}/feed.xml`;
 const episodeTitle = "Listen Later Probe Episode";
+const newestTitle = "Newest Listen Later Episode";
 const results = [];
 const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail });
 
@@ -74,7 +82,9 @@ try {
   const context = await browser.newContext();
   const page = await context.newPage();
   const errors = [];
+  let feedRequests = 0;
   page.on("pageerror", (error) => errors.push(String(error)));
+  page.on("request", (request) => { if (request.url() === feedUrl) feedRequests++; });
   await page.route("**/*", (route) => {
     if (route.request().url().startsWith(base)) return route.continue();
     // Charts and other unrelated landing-page sections may attempt their
@@ -98,7 +108,14 @@ try {
     islandQueue: localStorage.getItem("pf.player.queue"),
   }));
 
-  await page.goto(`${base}/podcast/`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${base}/library/`, { waitUntil: "domcontentloaded" });
+  const emptyListenLater = page.locator("section[aria-label='Listen later']");
+  await emptyListenLater.getByText("No saved episodes yet.", { exact: true }).waitFor();
+  check("empty Listen later explains saving and links to Podcast",
+    await emptyListenLater.getByText("Choose Save for later on a podcast episode and it will appear here.", { exact: true }).count() === 1 &&
+    await emptyListenLater.getByRole("link", { name: "Podcast", exact: true }).getAttribute("href") === "/podcast");
+  await emptyListenLater.getByRole("link", { name: "Podcast", exact: true }).click();
+  await page.waitForURL(`**/podcast/`);
   const newEpisodes = page.locator("section[aria-label='New episodes']");
   const latestReleases = page.locator("section[aria-label='Latest releases']");
   await newEpisodes.getByRole("button", { name: `Save for later: ${episodeTitle}`, exact: true }).waitFor({ timeout: 20_000 });
@@ -132,7 +149,52 @@ try {
   check("saved state survives reload on both landing surfaces", await savedButton().count() === 2,
     `saved controls=${await savedButton().count()}`);
 
-  await page.goto(`${base}/podcast/?url=${encodeURIComponent(feedUrl)}`, { waitUntil: "domcontentloaded" });
+  // A second genuine save, later than the first, must move to the front.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const newestSave = newEpisodes.getByRole("button", { name: `Save for later: ${newestTitle}`, exact: true });
+  await newestSave.click();
+  await newEpisodes.getByRole("button", { name: `Saved: ${newestTitle}`, exact: true }).waitFor();
+
+  // Use the existing mobile menu, not a direct Library navigation.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.waitForURL(`**/library/`);
+  const listenLater = page.locator("section[aria-label='Listen later']");
+  const savedRows = listenLater.locator("ol[aria-label='Saved episodes'] > li");
+  await savedRows.first().waitFor();
+  check("mobile menu opens Library with real saves newest first",
+    await savedRows.count() === 2 && (await savedRows.nth(0).innerText()).includes(newestTitle) &&
+    (await savedRows.nth(1).innerText()).includes(episodeTitle));
+  const originalRow = savedRows.filter({ hasText: episodeTitle });
+  check("Library retains episode/show metadata, artwork, date and duration",
+    (await originalRow.innerText()).includes("Listen Later Probe Show") &&
+    (await originalRow.innerText()).includes("Saved ") && (await originalRow.innerText()).includes("5 sec") &&
+    await originalRow.getByRole("img", { name: "Listen Later Probe Show artwork" }).getAttribute("src") === `${base}/art.svg`);
+  const showLink = originalRow.getByRole("link", { name: "Open show: Listen Later Probe Show" });
+  check("saved row links to its originating show with encoded feed URL",
+    (await showLink.getAttribute("href")) === `/podcast?url=${encodeURIComponent(feedUrl)}`);
+  check("existing Library sections remain present", await page.getByRole("heading", { name: "Play queue", exact: true }).count() === 1 &&
+    await page.getByRole("heading", { name: "Recently played", exact: true }).count() === 1 &&
+    await page.getByRole("heading", { name: "Cultural canon", exact: true }).count() === 1);
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator("section[aria-label='Listen later'] ol[aria-label='Saved episodes'] > li").first().waitFor();
+  const persistedOrder = await page.evaluate(() => JSON.parse(localStorage.getItem("pf.listenLater") ?? "[]").map((item) => item.guid));
+  check("saved order and metadata survive a Library reload",
+    persistedOrder.join(",") === "newest-listen-later-guid,listen-later-guid" &&
+    (await savedRows.nth(0).innerText()).includes(newestTitle) &&
+    (await savedRows.nth(1).innerText()).includes("Listen Later Probe Show"));
+
+  // Restricted feedback must not replace or create a player queue.
+  await savedRows.filter({ hasText: newestTitle }).getByRole("button", { name: `Play saved episode: ${newestTitle}` }).click();
+  await savedRows.filter({ hasText: newestTitle }).getByRole("status").waitFor();
+  check("restricted saved episode gives feedback and is not queued",
+    (await savedRows.filter({ hasText: newestTitle }).getByRole("status").innerText()).includes("nothing was queued") &&
+    await page.evaluate(() => localStorage.getItem("pf.queue") === null));
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await showLink.click();
+  await page.waitForURL((url) => url.pathname === "/podcast/" && url.searchParams.get("url") === feedUrl);
   const showSave = page.getByRole("button", { name: `Saved: ${episodeTitle}`, exact: true });
   await showSave.waitFor({ timeout: 20_000 });
   check("show-page episode row derives Saved from persisted storage", await showSave.getAttribute("aria-pressed") === "true");
@@ -159,6 +221,48 @@ try {
   check("existing playback actually starts the episode", playing);
   check("playback alone writes listening history", await page.evaluate(() =>
     JSON.parse(localStorage.getItem("pf.recent") ?? "[]").some((item) => item.id === "listen-later-guid")));
+
+  // Return through the existing desktop menu and play the RETAINED record.
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.waitForURL(`**/library/`);
+  const libraryRow = page.locator("section[aria-label='Listen later'] ol[aria-label='Saved episodes'] > li")
+    .filter({ hasText: episodeTitle });
+  await libraryRow.waitFor();
+  // Stop the earlier show-page playback so its time cannot satisfy the resume
+  // assertion below. Let its pause state publish before fixing saved progress.
+  await page.evaluate(() => {
+    const frame = document.querySelector("iframe[title='Pharos player island']");
+    frame?.contentDocument?.querySelector("video, audio")?.pause();
+  });
+  await page.waitForTimeout(100);
+  await page.evaluate(() => localStorage.setItem("pf.played:listen-later-guid",
+    JSON.stringify({ at: Date.now(), progressSec: 2 })));
+  const feedRequestsBeforeLibraryPlay = feedRequests;
+  const availabilityCheck = page.waitForRequest((request) =>
+    request.url() === `${base}/episode.wav` && request.method() === "HEAD");
+  await libraryRow.getByRole("button", { name: `Play saved episode: ${episodeTitle}` }).click();
+  await availabilityCheck;
+  const libraryPlaying = await page.waitForFunction(() => {
+    const frame = document.querySelector("iframe[title='Pharos player island']");
+    const media = frame?.contentDocument?.querySelector("video, audio");
+    return media && !media.paused && !media.ended && media.readyState >= 2 &&
+      media.currentSrc.endsWith("/episode.wav") && media.currentTime >= 1.5 && media.currentTime < 4.5;
+  }, null, { timeout: 20_000, polling: 50 }).then(() => true).catch(() => false);
+  check("Library plays the retained episode with real audio at saved progress", libraryPlaying);
+  const progressPersisted = await page.waitForFunction(() =>
+    JSON.parse(localStorage.getItem("pf.played:listen-later-guid") ?? "null")?.progressSec >= 2,
+  null, { timeout: 5_000 }).then(() => true).catch(() => false);
+  const libraryQueue = await page.evaluate(() => ({
+    shell: JSON.parse(localStorage.getItem("pf.queue") ?? "null"),
+    island: JSON.parse(localStorage.getItem("pf.player.queue") ?? "null"),
+    played: JSON.parse(localStorage.getItem("pf.played:listen-later-guid") ?? "null"),
+  }));
+  check("Library queue uses retained enclosure/artwork and records resume position",
+    libraryQueue.shell?.queue?.[0]?.url === `${base}/episode.wav` &&
+    libraryQueue.shell?.queue?.[0]?.cover === `${base}/art.svg` &&
+    libraryQueue.island?.tracks?.[0]?.feedUrl === feedUrl && progressPersisted &&
+    libraryQueue.played?.progressSec >= 2 && feedRequests === feedRequestsBeforeLibraryPlay,
+    JSON.stringify(libraryQueue).slice(0, 400));
   check("no page errors", errors.length === 0, errors.join(" | ").slice(0, 300));
 } finally {
   await browser.close();
