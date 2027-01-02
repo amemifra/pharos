@@ -80,7 +80,13 @@ already derives the base path from `github.event.repository.name` — nothing to
 change. For local production preview:
 
     NEXT_PUBLIC_BASE_PATH=/public-music-flac-wrapper npm run build
-    npx serve out
+    npm start
+
+`npm start` serves the static `out/` export with Node's built-in HTTP server;
+it does not use `next start`, which is incompatible with `output: "export"`.
+Set `PORT` (default `3000`) or `HOST` to change the listener. The health path
+`GET /health` answers HTTP 200 with `{"status":"ok"}`. Static-only hosting
+also exports `/health/` as a lightweight HTML health page.
 
 ## Security notes
 
